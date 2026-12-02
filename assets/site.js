@@ -158,6 +158,13 @@ document.querySelectorAll('.work-images.multiple').forEach((gallery) => {
     thumbnailImage.removeAttribute('data-placeholder');
     thumbnailImage.removeAttribute('id');
     thumbnailImage.classList.remove('progressive-image', 'is-loaded');
+    // Thumbnails do not need the full-size artwork's responsive variants.
+    const thumbnailSource = view.template.getAttribute('src');
+    if (thumbnailSource && /^https:\/\/res\.cloudinary\.com\/[^/]+\/image\/upload\/c_limit,w_\d+\//.test(thumbnailSource)) {
+      const resize = width => thumbnailSource.replace(/\/c_limit,w_\d+\//, `/c_limit,w_${width}/`);
+      thumbnailImage.srcset = `${resize(120)} 120w, ${resize(240)} 240w`;
+      thumbnailImage.src = resize(240);
+    }
     button.append(thumbnailImage);
 
     // Preload on intent, but do not use its asynchronous callbacks to
