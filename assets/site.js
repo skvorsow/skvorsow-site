@@ -79,26 +79,48 @@ const failImageLoad = image => {
   frame?.classList.add('is-image-error');
 };
 
-document.querySelectorAll('img').forEach(image => {
+// Only initialize real images. A placeholder is never a gallery source.
+const initializeImage = image => {
   if (image.complete && image.naturalWidth > 0) {
     finishImageLoad(image);
     return;
   }
+  const settle = success => {
+    image.removeEventListener('load', onLoad);
+    image.removeEventListener('error', onError);
+    // A previous gallery view may finish after it has been replaced.
+    if (!image.isConnected) return;
+    if (success) finishImageLoad(image);
+    else failImageLoad(image);
+  };
+  const onLoad = () => settle(true);
+  const onError = () => settle(false);
+  image.addEventListener('load', onLoad);
+  image.addEventListener('error', onError);
   beginImageLoad(image);
-  image.addEventListener('load', () => finishImageLoad(image), { once: true });
-  image.addEventListener('error', () => failImageLoad(image), { once: true });
-});
+  if (image.complete && image.naturalWidth > 0) onLoad();
+  else if (image.complete && image.currentSrc) onError();
+};
 
-// Project pages show one clear artwork view at a time, with every view —
-// including the cover — available below it as a thumbnail.
+// Build galleries before inserting any progressive placeholders. Keep an
+// independent, unmodified original image for every selectable view.
 document.querySelectorAll('.work-images.multiple').forEach((gallery) => {
   const links = [...gallery.querySelectorAll(':scope > .artwork-image')];
   if (links.length < 2) return;
 
-  const mainLink = links[0];
-  const mainImage = mainLink.querySelector('img');
-  if (!mainImage) return;
+  const originalImage = link => link.querySelector('img.progressive-image') ||
+    link.querySelector('img:not(.image-placeholder-preview)');
+  const views = links.map(link => {
+    const image = originalImage(link);
+    return image && {
+      template: image.cloneNode(false),
+      href: link.href,
+      label: link.getAttribute('aria-label') || image.alt
+    };
+  });
+  if (views.some(view => !view)) return;
 
+  const mainLink = links[0];
   gallery.classList.add('is-gallery');
   mainLink.classList.add('gallery-main');
 
@@ -106,68 +128,60 @@ document.querySelectorAll('.work-images.multiple').forEach((gallery) => {
   thumbnails.className = 'gallery-thumbnails';
   thumbnails.setAttribute('aria-label', 'Artwork views');
 
-  links.forEach((link, index) => {
-    const sourceImage = link.querySelector('img');
-    if (!sourceImage) return;
-    const source = Object.fromEntries(['src', 'srcset', 'width', 'height', 'alt', 'data-placeholder'].map(attribute =>
-      [attribute, sourceImage.getAttribute(attribute)]
-    ));
-    const sourceHref = link.href;
-
+  views.forEach((view, index) => {
     const button = document.createElement('button');
     button.type = 'button';
     button.className = 'gallery-thumbnail';
     button.setAttribute('aria-label', `Show artwork view ${index + 1}`);
     button.setAttribute('aria-pressed', index === 0 ? 'true' : 'false');
 
-    const thumbnailImage = sourceImage.cloneNode();
+    const thumbnailImage = view.template.cloneNode(false);
     thumbnailImage.alt = '';
     thumbnailImage.loading = 'lazy';
     thumbnailImage.sizes = '(max-width: 760px) 76px, 10vw';
     thumbnailImage.removeAttribute('fetchpriority');
+    thumbnailImage.removeAttribute('data-placeholder');
+    thumbnailImage.removeAttribute('id');
+    thumbnailImage.classList.remove('progressive-image', 'is-loaded');
     button.append(thumbnailImage);
 
+    // Preload on intent, but do not use its asynchronous callbacks to
+    // change the currently selected view.
     let preparedImage;
     const prepare = () => {
-      if (preparedImage) return preparedImage;
-      preparedImage = new Image();
-      preparedImage.sizes = '(max-width: 760px) 90vw, 70vw';
-      if (source.srcset) preparedImage.srcset = source.srcset;
-      preparedImage.src = source.src;
-      return preparedImage;
+      if (preparedImage) return;
+      preparedImage = view.template.cloneNode(false);
+      preparedImage.loading = 'eager';
     };
-
     button.addEventListener('pointerenter', prepare, { once: true });
     button.addEventListener('focus', prepare, { once: true });
     button.addEventListener('click', () => {
-      if (button.getAttribute('aria-pressed') === 'true') return;
-      beginImageLoad(mainImage, source['data-placeholder']);
-      thumbnails.querySelectorAll('.gallery-thumbnail').forEach(item => item.setAttribute('aria-pressed', item === button ? 'true' : 'false'));
+      if (button.getAttribute('aria-pressed') === 'true' &&
+          !mainLink.classList.contains('is-image-error')) return;
 
-      const replacement = prepare();
-      const reveal = () => {
-        ['src', 'srcset', 'width', 'height', 'alt', 'data-placeholder'].forEach(attribute => {
-          const value = source[attribute];
-          value === null ? mainImage.removeAttribute(attribute) : mainImage.setAttribute(attribute, value);
-        });
-        mainImage.sizes = '(max-width: 760px) 90vw, 70vw';
-        mainImage.loading = 'eager';
-        mainLink.href = sourceHref;
-        mainLink.setAttribute('aria-label', link.getAttribute('aria-label') || sourceImage.alt);
-        if (mainImage.complete && mainImage.naturalWidth > 0) finishImageLoad(mainImage);
-        else mainImage.addEventListener('load', () => finishImageLoad(mainImage), { once: true });
-      };
-      replacement.complete && replacement.naturalWidth > 0
-        ? reveal()
-        : replacement.addEventListener('load', reveal, { once: true });
-      replacement.addEventListener('error', () => failImageLoad(mainImage), { once: true });
+      // A fresh element per selection isolates in-flight load/error events.
+      // Even if an older request finishes last, it cannot change this view.
+      const nextImage = view.template.cloneNode(false);
+      nextImage.loading = 'eager';
+      mainLink.replaceChildren(nextImage);
+      mainLink.href = view.href;
+      mainLink.setAttribute('aria-label', view.label);
+      thumbnails.querySelectorAll('.gallery-thumbnail').forEach(item =>
+        item.setAttribute('aria-pressed', item === button ? 'true' : 'false')
+      );
+      initializeImage(nextImage);
     });
 
     thumbnails.append(button);
-    if (index > 0) link.remove();
   });
 
+  links.slice(1).forEach(link => link.remove());
   gallery.append(thumbnails);
+});
+
+// Thumbnails use real responsive sources directly, without blurred overlays.
+document.querySelectorAll('img:not(.image-placeholder-preview)').forEach(image => {
+  if (!image.closest('.gallery-thumbnail')) initializeImage(image);
 });
 
 const artworkFilters = document.querySelector('.artwork-filters');
