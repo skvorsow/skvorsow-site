@@ -1,22 +1,37 @@
 // Previews live in their own column, outside the text and link hit areas.
 const preview = document.querySelector('.project-preview');
+const clearProjectPreview = () => {
+  if (!preview) return;
+  preview.replaceChildren();
+  preview.classList.remove('image-load-frame', 'is-image-loading', 'is-image-error');
+  preview.style.removeProperty('--image-position');
+  delete preview.dataset.project;
+};
 document.querySelectorAll('.project-row').forEach((row) => {
   const link = row.querySelector('.project-link');
   const show = () => {
     if (!preview) return;
-    const image = row.querySelector('.mobile-project-image img').cloneNode();
+    if (preview.dataset.project === row.dataset.project &&
+        !preview.classList.contains('is-image-error')) return;
+    const original = row.querySelector('.mobile-project-image img.progressive-image') ||
+      row.querySelector('.mobile-project-image img:not(.image-placeholder-preview)');
+    if (!original) return;
+    const image = original.cloneNode(false);
     image.alt = '';
     image.loading = 'eager';
     image.sizes = '30vw';
+    image.removeAttribute('id');
+    image.classList.remove('is-loaded');
+    clearProjectPreview();
+    document.querySelectorAll('.is-previewing').forEach(item => item.classList.remove('is-previewing'));
     preview.replaceChildren(image);
     preview.dataset.project = row.dataset.project;
     row.classList.add('is-previewing');
+    // Dynamically inserted hover images need their own load/error listeners.
+    initializeImage(image);
   };
   const hide = () => {
-    if (preview?.dataset.project === row.dataset.project) {
-      preview.replaceChildren();
-      delete preview.dataset.project;
-    }
+    if (preview?.dataset.project === row.dataset.project) clearProjectPreview();
     row.classList.remove('is-previewing');
   };
   link.addEventListener('pointerenter', show);
@@ -27,7 +42,7 @@ document.querySelectorAll('.project-row').forEach((row) => {
   link.addEventListener('blur', hide);
 });
 window.addEventListener('pageshow', () => {
-  preview?.replaceChildren();
+  clearProjectPreview();
   document.querySelectorAll('.is-previewing').forEach(row => row.classList.remove('is-previewing'));
 });
 
